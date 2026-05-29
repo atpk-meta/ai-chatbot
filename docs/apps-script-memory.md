@@ -2,6 +2,13 @@
 
 Use this Apps Script with a Google Sheet named `Chatbot Memories`.
 
+Required tabs:
+
+- `Users`
+- `Bot_States`
+- `Recent_Messages`
+- `Unanswered_Questions`
+
 Deploy as Web App:
 
 - Execute as: Me
@@ -18,7 +25,7 @@ Use the Web App URL in Vercel as `MEMORY_WEBHOOK_URL`.
 ```javascript
 const USERS = "Users";
 const BOT_STATES = "Bot_States";
-const MESSAGES = "Messages";
+const MESSAGES = "Recent_Messages";
 const UNANSWERED = "Unanswered_Questions";
 
 function doGet(e) {
