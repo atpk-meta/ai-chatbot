@@ -106,31 +106,43 @@ export async function classifySegment(input: {
   message: string;
   existingPrimarySegment?: CustomerSegment;
 }): Promise<SegmentResult> {
+  const existingPrimarySegment = input.existingPrimarySegment;
+
+  // 1. Use rule-based keyword matching first
   const ruleResult = segmentByRules(input.message);
   if (ruleResult) {
-    const existingPrimarySegment = input.existingPrimarySegment;
-    const keepExisting =
-      existingPrimarySegment &&
-      existingPrimarySegment !== "unknown" &&
-      ruleResult.confidence < 0.75;
-    return keepExisting
-      ? { ...ruleResult, primarySegment: existingPrimarySegment, source: "memory" }
-      : ruleResult;
+    let finalPrimary = ruleResult.primarySegment;
+    
+    // Do not overwrite a strong segment (agency or student) with a weaker one (general or unknown)
+    const hasStrongExisting = existingPrimarySegment === "agency" || existingPrimarySegment === "student";
+    const newIsWeaker = ruleResult.primarySegment === "general" || ruleResult.primarySegment === "unknown";
+    
+    if (hasStrongExisting && newIsWeaker) {
+      finalPrimary = existingPrimarySegment;
+    }
+    
+    return {
+      ...ruleResult,
+      primarySegment: finalPrimary,
+      source: hasStrongExisting && newIsWeaker ? "memory" : "rules",
+    };
   }
 
-  if (input.existingPrimarySegment && input.existingPrimarySegment !== "unknown") {
+  // 2. Use stored segment from memory if available, to avoid calling LLM every message
+  if (existingPrimarySegment && existingPrimarySegment !== "unknown") {
     return {
-      primarySegment: input.existingPrimarySegment,
+      primarySegment: existingPrimarySegment,
       currentIntentSegment: "unknown",
-      confidence: 0.7,
+      confidence: 0.75,
       source: "memory",
     };
   }
 
+  // 3. Call AI classifier if no keywords matched and no memory exists
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     return {
-      primarySegment: "unknown",
+      primarySegment: existingPrimarySegment || "unknown",
       currentIntentSegment: "unknown",
       confidence: 0.5,
       source: "default",
@@ -165,17 +177,13 @@ export async function classifySegment(input: {
         ? parsed.segment
         : "unknown";
 
+    let finalPrimary: CustomerSegment = segment;
     if (confidence < 0.75) {
-      return {
-        primarySegment: "unknown",
-        currentIntentSegment: segment,
-        confidence,
-        source: "ai",
-      };
+      finalPrimary = existingPrimarySegment || "unknown";
     }
 
     return {
-      primarySegment: segment,
+      primarySegment: finalPrimary,
       currentIntentSegment: segment,
       confidence,
       source: "ai",
@@ -185,7 +193,7 @@ export async function classifySegment(input: {
       err: error instanceof Error ? error.message : "unknown",
     });
     return {
-      primarySegment: "unknown",
+      primarySegment: existingPrimarySegment || "unknown",
       currentIntentSegment: "unknown",
       confidence: 0.5,
       source: "default",

@@ -119,7 +119,7 @@ export async function handleIncomingMessage({
           userId: userHash,
           action: "bot_on",
         });
-        return { shouldReply: true, replyText: "บอทกลับมาทำงานแล้วค่ะ" };
+        return { shouldReply: true, replyText: "บอทกลับมาทำงานแล้วครับ" };
       }
 
       if (userMessage.trim().toLowerCase() === "/bot off") {
@@ -130,7 +130,7 @@ export async function handleIncomingMessage({
           userId: userHash,
           action: "bot_off",
         });
-        return { shouldReply: true, replyText: "ปิดบอทชั่วคราวแล้วค่ะ" };
+        return { shouldReply: true, replyText: "ปิดบอทชั่วคราวแล้วครับ" };
       }
 
       markHumanActive(memoryKey, "human_replied");
@@ -221,15 +221,15 @@ export async function handleIncomingMessage({
           await client.pushMessage(adminGroupId, {
             type: "text",
             text: [
-              `มีลูกค้าต้องการคุยกับแอดมินค่ะ (${platform})`,
+              `มีลูกค้าต้องการคุยกับแอดมินครับ (${platform})`,
               "",
               `Platform: ${platform.toUpperCase()}`,
               `UserID: ${userId}`,
               `ข้อความ: ${userMessage}`,
               "",
               platform === "line"
-                ? "เข้าไปตอบที่ LINE Official Account Manager ได้เลยค่ะ"
-                : "เข้าไปตอบที่ Facebook Page Inbox ได้เลยค่ะ",
+                ? "เข้าไปตอบที่ LINE Official Account Manager ได้เลยครับ"
+                : "เข้าไปตอบที่ Facebook Page Inbox ได้เลยครับ",
             ].join("\n"),
           });
         }

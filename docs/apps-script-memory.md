@@ -24,7 +24,7 @@ const UNANSWERED = "Unanswered_Questions";
 function doGet(e) {
   try {
     assertSecret_(e.parameter.secret);
-    if (e.parameter.action !== "getMemory") {
+    if (e.parameter.action !== "get_memory" && e.parameter.action !== "getMemory") {
       return json_({ success: false, error: "UNKNOWN_ACTION" });
     }
     ensureSheets_();
@@ -45,17 +45,17 @@ function doPost(e) {
     assertSecret_(body.secret);
     ensureSheets_();
 
-    if (body.action === "upsertUser") {
+    if (body.action === "upsert_user" || body.action === "upsertUser") {
       upsertJson_(USERS, body.user.memory_key, body.user);
       return json_({ success: true });
     }
 
-    if (body.action === "upsertBotState") {
+    if (body.action === "upsert_bot_state" || body.action === "upsertBotState") {
       upsertJson_(BOT_STATES, body.bot_state.memory_key, body.bot_state);
       return json_({ success: true });
     }
 
-    if (body.action === "appendMessage") {
+    if (body.action === "append_message" || body.action === "appendMessage") {
       appendRow_(MESSAGES, [
         body.memory_key,
         body.role,
@@ -66,7 +66,7 @@ function doPost(e) {
       return json_({ success: true });
     }
 
-    if (body.action === "appendUnansweredQuestion") {
+    if (body.action === "append_unanswered" || body.action === "appendUnansweredQuestion") {
       const q = body.question || {};
       appendRow_(UNANSWERED, [
         q.memory_key || "",

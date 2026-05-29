@@ -46,7 +46,7 @@ export interface BotReplyDecision {
 const MAX_HISTORY_MESSAGES = 20;
 const MEMORY_TTL_MS = 24 * 60 * 60 * 1000;
 const HANDOFF_CONFIRMATION_REPLY =
-  "น้องส่งเรื่องให้คุณเอแล้วนะคะ เดี๋ยวรอคุณเอมาตอบให้นะคะ";
+  "น้องส่งเรื่องให้คุณเอแล้วนะครับ เดี๋ยวรอคุณเอมาตอบให้นะครับ";
 
 const memoryStore = new Map<string, ConversationMemory>();
 

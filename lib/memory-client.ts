@@ -85,7 +85,7 @@ export async function getMemory(memoryKey: string): Promise<PersistentMemory | n
   try {
     const url = new URL(config.url);
     url.searchParams.set("secret", config.secret);
-    url.searchParams.set("action", "getMemory");
+    url.searchParams.set("action", "get_memory");
     url.searchParams.set("memory_key", memoryKey);
 
     const response = await withTimeout(fetch(url, { cache: "no-store" }));
@@ -109,7 +109,7 @@ export async function appendMessage(
   message: string,
   intent?: string,
 ): Promise<void> {
-  await postMemory("appendMessage", {
+  await postMemory("append_message", {
     memory_key: memoryKey,
     role,
     message,
@@ -119,7 +119,7 @@ export async function appendMessage(
 }
 
 export async function upsertUser(user: PersistentUser): Promise<void> {
-  await postMemory("upsertUser", {
+  await postMemory("upsert_user", {
     user: {
       ...user,
       updated_at: new Date().toISOString(),
@@ -128,7 +128,7 @@ export async function upsertUser(user: PersistentUser): Promise<void> {
 }
 
 export async function upsertBotState(botState: PersistentBotState): Promise<void> {
-  await postMemory("upsertBotState", {
+  await postMemory("upsert_bot_state", {
     bot_state: {
       ...botState,
       updated_at: new Date().toISOString(),
@@ -144,7 +144,7 @@ export async function appendUnansweredQuestion(question: {
   segment?: CustomerSegment;
   reason?: string;
 }): Promise<void> {
-  await postMemory("appendUnansweredQuestion", {
+  await postMemory("append_unanswered", {
     question: {
       ...question,
       created_at: new Date().toISOString(),
