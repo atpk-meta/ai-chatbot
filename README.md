@@ -1,267 +1,224 @@
-# ATPK AI Chatbot
+# AI Chatbot for LINE OA and Facebook Messenger
 
-AI Chatbot for **a/TPK** supporting **LINE OA** and **Facebook Messenger** from one shared chatbot core.
+Production chatbot for a/TPK. This repository is based on the proven `line-bot-ai` codebase and keeps the existing Next.js/Vercel webhook architecture while adding persistent memory and customer segmentation.
 
-This repository implements a production-ready serverless Next.js architecture hosted on Vercel, integrating with public Google Sheets/Docs sources, Gemini LLM, and a persistent memory sync layer via Google Apps Script.
+## Architecture
 
----
+- GitHub repo: `atpk-meta/ai-chatbot`
+- Deployment: Vercel
+- LINE OA webhook: `/api/line-webhook`
+- Facebook Messenger webhook: `/api/facebook-webhook`
+- FAQ source: public Google Sheet CSV, `ATPK FAQ`
+- Knowledge source: public Google Docs text export, `ATPK Knowledge`
+- Memory source: Google Sheet `Chatbot Memories` through Apps Script Web App
+- LLM: Gemini
 
-## 🛠️ Environment Variables
+The main chatbot does not require Google OAuth or Google Service Account. Service Account based helpers may exist for optional back-office sync tools, but normal webhook replies use public FAQ/Knowledge URLs and Apps Script memory only.
 
-Copy `.env.example` to create `.env.local` and configure the following variables:
+## Environment Variables
 
 ```env
-# --- LINE Official Account ---
-LINE_CHANNEL_ACCESS_TOKEN=your_line_channel_access_token
-LINE_CHANNEL_SECRET=your_line_channel_secret
-
-# --- Facebook Messenger ---
-FACEBOOK_PAGE_ID=your_facebook_page_id
-FACEBOOK_PAGE_ACCESS_TOKEN=your_facebook_page_access_token
-FB_PAGE_ID=your_facebook_page_id (alias)
-FB_PAGE_ACCESS_TOKEN=your_facebook_page_access_token (alias)
-FB_VERIFY_TOKEN=your_facebook_verify_token
-
-# --- AI (Google Gemini) ---
-GEMINI_API_KEY=your_gemini_api_key
-
-# --- Public Google Sources ---
-SHEET_CSV_URL=https://docs.google.com/spreadsheets/d/YOUR_SHEET_ID/export?format=csv
-KNOWLEDGE_DOC_URL=https://docs.google.com/document/d/YOUR_DOC_ID/export?format=txt
-KNOWLEDGE_TEXT=Optional fallback text if KNOWLEDGE_DOC_URL is not set
-
-# --- Apps Script Persistent Memory ---
-MEMORY_WEBHOOK_URL=https://script.google.com/macros/s/YOUR_APPS_SCRIPT_DEPLOYMENT_ID/exec
-MEMORY_WEBHOOK_SECRET=your_configured_memory_secret
-
-# --- Admin Controls ---
-ADMIN_GROUP_ID=your_line_admin_group_id_for_handoff_alerts
-ADMIN_LINE_USER_IDS=line_user_id_1,line_user_id_2
+LINE_CHANNEL_ACCESS_TOKEN=
+LINE_CHANNEL_SECRET=
+GEMINI_API_KEY=
+SHEET_CSV_URL=
+KNOWLEDGE_DOC_URL=
+KNOWLEDGE_TEXT=
+ADMIN_GROUP_ID=
+ADMIN_LINE_USER_IDS=
+FACEBOOK_PAGE_ID=
+FACEBOOK_PAGE_ACCESS_TOKEN=
+FB_PAGE_ID=
+FB_PAGE_ACCESS_TOKEN=
+FB_VERIFY_TOKEN=
+MEMORY_WEBHOOK_URL=
+MEMORY_WEBHOOK_SECRET=
 ```
 
----
+`FB_PAGE_ID` and `FB_PAGE_ACCESS_TOKEN` are supported aliases for `FACEBOOK_PAGE_ID` and `FACEBOOK_PAGE_ACCESS_TOKEN`.
 
-## 🗃️ Public Google Sources Setup
+Optional back-office sync variables, only needed if you use the old Google Sheets API sync endpoints:
 
-The chatbot uses public, non-authenticated Google endpoints to fetch its FAQ database and business knowledge. No Google Service Account JSON is required for normal chatbot execution.
-
-### 1. Google Sheets: ATPK FAQ (CSV Export)
-1. Create a Google Sheet containing your FAQ database.
-2. Ensure you have the following column structures in the **first sheet**:
-   * **Thai Layout**: `หมวด`, `คำถาม`, `คำตอบ`, `status`
-   * **English Layout**: `category`, `question`, `answer`, `status`
-3. Rows with `status=pending` are ignored by the bot. Only `status=approved` (or any other status) are read.
-4. Click **File > Share > Publish to web**.
-5. Select the first sheet and set format to **Comma-separated values (.csv)**, then copy the published URL into `SHEET_CSV_URL`.
-
-### 2. Google Docs: ATPK Knowledge (Text Export)
-1. Create a Google Document containing long-form business context.
-2. In `KNOWLEDGE_DOC_URL`, paste the regular edit link (`https://docs.google.com/document/d/YOUR_DOC_ID/edit`). The application automatically converts it to the public plain text export format.
-3. If no URL is set, `KNOWLEDGE_TEXT` is used as a static fallback.
-
----
-
-## 💾 Chatbot Memories: Google Apps Script Web App
-
-To persist conversation history, bot handoff status, and segment classifications, set up a Google Sheet named **Chatbot Memories** with a Google Apps Script Web App.
-
-### Setup Instructions
-1. Create a Google Sheet named `Chatbot Memories`.
-2. Click **Extensions > Apps Script**.
-3. Paste the following script code into `Code.gs`:
-
-```javascript
-const USERS = "Users";
-const BOT_STATES = "Bot_States";
-const MESSAGES = "Messages";
-const UNANSWERED = "Unanswered_Questions";
-
-function doGet(e) {
-  try {
-    assertSecret_(e.parameter.secret);
-    if (e.parameter.action !== "get_memory" && e.parameter.action !== "getMemory") {
-      return json_({ success: false, error: "UNKNOWN_ACTION" });
-    }
-    ensureSheets_();
-    const memoryKey = e.parameter.memory_key || "";
-    return json_({
-      success: true,
-      user: findByKey_(USERS, memoryKey),
-      bot_state: findByKey_(BOT_STATES, memoryKey),
-    });
-  } catch (err) {
-    return json_({ success: false, error: String(err.message || err) });
-  }
-}
-
-function doPost(e) {
-  try {
-    const body = JSON.parse(e.postData.contents || "{}");
-    assertSecret_(body.secret);
-    ensureSheets_();
-
-    if (body.action === "upsert_user" || body.action === "upsertUser") {
-      upsertJson_(USERS, body.user.memory_key, body.user);
-      return json_({ success: true });
-    }
-
-    if (body.action === "upsert_bot_state" || body.action === "upsertBotState") {
-      upsertJson_(BOT_STATES, body.bot_state.memory_key, body.bot_state);
-      return json_({ success: true });
-    }
-
-    if (body.action === "append_message" || body.action === "appendMessage") {
-      appendRow_(MESSAGES, [
-        body.memory_key,
-        body.role,
-        body.message,
-        body.intent || "",
-        body.created_at || new Date().toISOString(),
-      ]);
-      return json_({ success: true });
-    }
-
-    if (body.action === "append_unanswered" || body.action === "appendUnansweredQuestion") {
-      const q = body.question || {};
-      appendRow_(UNANSWERED, [
-        q.memory_key || "",
-        q.platform || "",
-        q.user_id || "",
-        q.question || "",
-        q.segment || "",
-        q.reason || "",
-        q.created_at || new Date().toISOString(),
-      ]);
-      return json_({ success: true });
-    }
-
-    return json_({ success: false, error: "UNKNOWN_ACTION" });
-  } catch (err) {
-    return json_({ success: false, error: String(err.message || err) });
-  }
-}
-
-function assertSecret_(secret) {
-  const expected = PropertiesService.getScriptProperties().getProperty("MEMORY_WEBHOOK_SECRET");
-  if (!expected || secret !== expected) {
-    throw new Error("UNAUTHORIZED");
-  }
-}
-
-function ensureSheets_() {
-  ensureSheet_(USERS, ["memory_key", "json", "updated_at"]);
-  ensureSheet_(BOT_STATES, ["memory_key", "json", "updated_at"]);
-  ensureSheet_(MESSAGES, ["memory_key", "role", "message", "intent", "created_at"]);
-  ensureSheet_(UNANSWERED, ["memory_key", "platform", "user_id", "question", "segment", "reason", "created_at"]);
-}
-
-function ensureSheet_(name, headers) {
-  const ss = SpreadsheetApp.getActive();
-  let sheet = ss.getSheetByName(name);
-  if (!sheet) sheet = ss.insertSheet(name);
-  if (sheet.getLastRow() === 0) sheet.appendRow(headers);
-}
-
-function findByKey_(sheetName, key) {
-  const sheet = SpreadsheetApp.getActive().getSheetByName(sheetName);
-  const values = sheet.getDataRange().getValues();
-  for (let i = 1; i < values.length; i++) {
-    if (values[i][0] === key) {
-      return JSON.parse(values[i][1] || "{}");
-    }
-  }
-  return null;
-}
-
-function upsertJson_(sheetName, key, value) {
-  const sheet = SpreadsheetApp.getActive().getSheetByName(sheetName);
-  const values = sheet.getDataRange().getValues();
-  const row = [key, JSON.stringify(value), new Date().toISOString()];
-  for (let i = 1; i < values.length; i++) {
-    if (values[i][0] === key) {
-      sheet.getRange(i + 1, 1, 1, row.length).setValues([row]);
-      return;
-    }
-  }
-  sheet.appendRow(row);
-}
-
-function appendRow_(sheetName, row) {
-  SpreadsheetApp.getActive().getSheetByName(sheetName).appendRow(row);
-}
-
-function json_(data) {
-  return ContentService.createTextOutput(JSON.stringify(data)).setMimeType(ContentService.MimeType.JSON);
-}
+```env
+GOOGLE_SERVICE_ACCOUNT_JSON=
+GOOGLE_SERVICE_ACCOUNT_EMAIL=
+GOOGLE_PRIVATE_KEY=
+GOOGLE_SHEET_ID=
 ```
 
-4. Go to **Project Settings** (gear icon) > **Script Properties** > Add a property:
-   * **Property**: `MEMORY_WEBHOOK_SECRET`
-   * **Value**: *Your secret key*
-5. Click **Deploy > New Deployment**.
-   * **Type**: Web App
-   * **Execute As**: Me
-   * **Who has access**: Anyone
-6. Click **Deploy**, authorize permissions, and copy the **Web App URL** into `MEMORY_WEBHOOK_URL` in Vercel.
+## LINE Setup
 
-### Web App Action Contract
-The client makes requests using the following snake_case action protocols (supporting legacy camelCase as fallback):
-* `get_memory`: Queries the current state and user data.
-* `append_message`: Records conversation logs for users, assistants, and admins.
-* `upsert_user`: Upserts primary customer segmentation tags.
-* `upsert_bot_state`: Saves handoff pause status, timeouts, and segments.
-* `append_unanswered`: Registers questions that hit fallback for manual admin reviews.
+Set the LINE webhook URL in LINE Developers:
 
----
+```text
+https://YOUR_VERCEL_DOMAIN/api/line-webhook
+```
 
-## 🚀 Webhook Integrations
+Required LINE env:
 
-### 1. LINE Official Account Setup
-* Webhook URL: `https://YOUR_VERCEL_DOMAIN/api/line-webhook`
-* Verification: Enabled in LINE Developers Console.
-* Admin Commands (send from configured `ADMIN_LINE_USER_IDS` to LINE OA):
-  * `/bot off` - Pauses the bot, putting it in active human handoff state (6 hours).
-  * `/bot on` - Instantly reactivates the bot.
+- `LINE_CHANNEL_ACCESS_TOKEN`
+- `LINE_CHANNEL_SECRET`
 
-### 2. Facebook Messenger Setup
-* Callback URL: `https://YOUR_VERCEL_DOMAIN/api/facebook-webhook`
-* Verification: Verify Token matches the Vercel env variable `FB_VERIFY_TOKEN`.
-* Echo System: Standard replies sent from the Facebook Page Inbox trigger echo events, which automatically pause the bot for 6 hours (`human_active`) to prevent AI replies from interfering with human support agents.
+For admin commands, add comma-separated admin LINE user IDs:
 
----
+```env
+ADMIN_LINE_USER_IDS=Uxxxxxxxx,Uyyyyyyyy
+```
 
-## 👥 Customer Segmentation
+Commands:
 
-The core chatbot utilizes a smart customer classification system to group incoming enquiries into 4 distinct buckets:
-1. `general`: Generic interest in courses or learning.
-2. `agency`: Business inquiries, sponsorships, reviews, speaker requests, video hires.
-3. `student`: Existing active student queries (access issues, payments, logins).
-4. `unknown`: Default state when context is low.
+- `/bot off` pauses the bot for that user.
+- `/bot on` resumes the bot for that user.
 
-### Smart Segment Rules
-* **Memory First**: If the customer already has a strong primary segment (`agency` or `student`) stored in the memory layer, it is stably preserved. We do **not** downgrade primary segments aggressively.
-* **Rules First**: Checks rule-based keyword matching first before invoking any LLM, keeping latency and API costs low.
-* **Gemini fallback**: Gemini is called only when memory is empty and keywords do not match. If the AI's confidence threshold is `< 0.75`, it defaults safely to `unknown`.
+## Facebook Messenger Setup
 
----
+Set the Facebook callback URL:
 
-## ⚡ Voice, Performance & Safety
+```text
+https://YOUR_VERCEL_DOMAIN/api/facebook-webhook
+```
 
-* **Voice**: Polite, concise, confident, and professional Thai tone using the **"ครับ"** / **"ครับผม"** polite particles.
-* **FAQ Priority**: Standard FAQ questions published in your sheet are matched with keyword and semantic triggers first. If a match is found, it bypasses LLM generation, ensuring 100% accurate, cost-free, and rapid responses.
-* **Gemini Prompt**: Formulates system state, recent conversation context, customer segments, public Docs knowledge, and public CSV FAQ rows. Strict rules prohibit the bot from inventing prices, payment details, or personal records.
-* **Graceful Failures**: If the Apps Script memory layer fails or times out (capped at 1200ms), the bot continues to reply safely without blocking.
+Set the same verify token in Meta and Vercel:
 
----
+```env
+FB_VERIFY_TOKEN=your_verify_token
+```
 
-## 🚀 Testing Checklist
+Required Facebook env:
 
-1. **Linter & Type Checking**: Ensure zero compilation issues.
-   ```bash
-   npm run lint
-   npm run build
-   ```
-2. **LINE OA Verification**: Sending `/bot off` as admin pauses replies. Sending `/bot on` restores active status.
-3. **Facebook Messenger Inbox Sync**: Confirm that page admin manual replies trigger echos and pause the bot for 6 hours.
-4. **Memory Resilience**: Temporarily blanking `MEMORY_WEBHOOK_URL` does not crash chatbot webhooks, and replies continue to send safely.
-5. **Tone Checks**: Responses use "ครับ" and do not contain any legacy "ค่ะ" or "นะคะ" strings.
+- `FACEBOOK_PAGE_ID` or `FB_PAGE_ID`
+- `FACEBOOK_PAGE_ACCESS_TOKEN` or `FB_PAGE_ACCESS_TOKEN`
+- `FB_VERIFY_TOKEN`
+
+Facebook `message.is_echo === true` is treated as Page/Admin activity. The bot pauses for that customer and does not reply to the echo event.
+
+## Vercel Setup
+
+1. Import `atpk-meta/ai-chatbot`.
+2. Add all required env vars.
+3. Deploy.
+4. Set LINE and Facebook webhook URLs to the deployed domain.
+5. Test `/api/line-webhook` GET and Facebook webhook verification.
+
+## ATPK FAQ Setup
+
+Create or use Google Sheet `ATPK FAQ`, then publish it as CSV.
+
+Recommended columns:
+
+```csv
+หมวด,คำถาม,คำตอบ,status
+course,คอร์สเรียน,สำหรับรายละเอียดคอร์สเรียนที่มีสอนตอนนี้ สามารถกดดูรายละเอียดได้ที่เมนูด้านล่างเลยครับ,approved
+pricing,ราคาเท่าไหร่,ถ้าเป็นคอร์ส VDO ราคา 2,900 บาทครับ,approved
+```
+
+Paste the public CSV URL into:
+
+```env
+SHEET_CSV_URL=
+```
+
+Rules:
+
+- FAQ is the primary truth source.
+- Pending FAQ rows are ignored.
+- FAQ is cached to reduce latency.
+- If FAQ fetch fails, the bot falls back safely and does not crash.
+
+## ATPK Knowledge Setup
+
+Create Google Docs `ATPK Knowledge` and publish/share it publicly.
+
+You can use either the normal edit URL or text export URL:
+
+```text
+https://docs.google.com/document/d/DOC_ID/edit
+https://docs.google.com/document/d/DOC_ID/export?format=txt
+```
+
+Set:
+
+```env
+KNOWLEDGE_DOC_URL=
+KNOWLEDGE_TEXT=
+```
+
+`KNOWLEDGE_TEXT` is used only as fallback when the document URL is missing or unavailable.
+
+## Chatbot Memories Apps Script
+
+Memory is stored in Google Sheet `Chatbot Memories` through Apps Script Web App.
+
+Required env:
+
+```env
+MEMORY_WEBHOOK_URL=
+MEMORY_WEBHOOK_SECRET=
+```
+
+Memory key format:
+
+- `line:<LINE_USER_ID>`
+- `facebook:<FACEBOOK_SENDER_ID>`
+
+Apps Script action contract:
+
+- GET `action=get_memory`
+- POST `action=append_message`
+- POST `action=upsert_user`
+- POST `action=upsert_bot_state`
+- POST `action=append_unanswered`
+
+Use the official snippet in [docs/apps-script-memory.md](docs/apps-script-memory.md).
+
+Memory failures are non-blocking, so the bot can still reply when the Apps Script endpoint is slow or unavailable.
+
+## Customer Segments
+
+Segments:
+
+- `general`: general interested customer
+- `agency`: brand, sponsorship, hired video, product review, speaker request
+- `student`: existing student/customer asking for support
+- `unknown`: not enough information
+
+Behavior:
+
+- General: answer simply from FAQ/Knowledge and guide to the next step.
+- Agency: ask for brief and hand off for pricing/schedule.
+- Student: prioritize support, ask for registered name/phone if needed, do not sell immediately.
+- Unknown: answer safely or ask a clarifying question.
+
+Segmentation uses rules first, stored memory second, and Gemini classifier only when needed. Confidence threshold is `0.75`.
+
+## Safety Rules
+
+- Do not expose Google Sheet/Docs URLs, env values, raw JSON, or debug objects.
+- Do not invent prices, schedules, payment status, student rights, promotions, or private records.
+- If unsure, ask for details or hand off to a human.
+- Keep replies short, polite, natural, and Thai.
+
+## Testing Checklist
+
+- LINE message with FAQ match returns FAQ answer.
+- Facebook message with FAQ match returns FAQ answer.
+- Agency inquiry asks for brief and routes to human for pricing/schedule.
+- Student support question asks for registered name/phone and prioritizes support.
+- Unknown business-specific question uses safe fallback/handoff.
+- `/bot off` pauses replies.
+- `/bot on` resumes replies.
+- Facebook admin echo pauses bot for 6 hours.
+- Memory webhook unavailable still allows safe replies.
+
+## Development
+
+```bash
+npm install
+npm run build
+```
+
+Optional:
+
+```bash
+npm run lint
+```

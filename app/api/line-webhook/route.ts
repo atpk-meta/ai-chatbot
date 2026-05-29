@@ -1,11 +1,9 @@
 import { createHmac, timingSafeEqual } from "crypto";
 import { Client, messagingApi, type WebhookEvent } from "@line/bot-sdk";
 import { NextResponse } from "next/server";
-import {
-  LINE_REPLY_RETRY_COUNT,
-  LINE_REPLY_RETRY_DELAY_MS,
-} from "@/lib/constants";
+import { LINE_REPLY_RETRY_COUNT, LINE_REPLY_RETRY_DELAY_MS } from "@/lib/constants";
 import { handleIncomingMessage } from "@/lib/chatbot-core";
+import { maskLineUserId, notifyAdmin } from "@/lib/handoff";
 import { log } from "@/lib/log";
 import { sanitizeBotReply } from "@/lib/sanitize";
 
@@ -29,6 +27,8 @@ export function GET() {
       ADMIN_LINE_USER_IDS: Boolean(process.env.ADMIN_LINE_USER_IDS),
       FACEBOOK_PAGE_ID: Boolean(process.env.FACEBOOK_PAGE_ID),
       FACEBOOK_PAGE_ACCESS_TOKEN: Boolean(process.env.FACEBOOK_PAGE_ACCESS_TOKEN),
+      FB_PAGE_ID: Boolean(process.env.FB_PAGE_ID),
+      FB_PAGE_ACCESS_TOKEN: Boolean(process.env.FB_PAGE_ACCESS_TOKEN),
       FB_VERIFY_TOKEN: Boolean(process.env.FB_VERIFY_TOKEN),
       MEMORY_WEBHOOK_URL: Boolean(process.env.MEMORY_WEBHOOK_URL),
       MEMORY_WEBHOOK_SECRET: Boolean(process.env.MEMORY_WEBHOOK_SECRET),
@@ -101,11 +101,22 @@ async function safeReplyText(
   replyToken: string,
   text: string,
 ): Promise<void> {
-  const safeText = sanitizeBotReply(text);
   await replyWithRetry(client, replyToken, {
     type: "text",
-    text: safeText,
+    text: sanitizeBotReply(text),
   } satisfies messagingApi.TextMessage);
+}
+
+function getAdminLineUserIds(): string[] {
+  return (process.env.ADMIN_LINE_USER_IDS || "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
+}
+
+function isAdminMessage(event: WebhookEvent): boolean {
+  const userId = event.source?.userId;
+  return Boolean(userId && getAdminLineUserIds().includes(userId));
 }
 
 async function handleTextEvent(
@@ -116,15 +127,26 @@ async function handleTextEvent(
     return;
   }
 
-  const userId = event.source.userId || "";
-  const userMessage = event.message.text;
-
+  const userId = event.source.userId;
+  const messageText = event.message.text;
   const result = await handleIncomingMessage({
     platform: "line",
-    userId,
-    messageText: userMessage,
+    userId: userId || "unknown",
+    messageText,
     rawEvent: event,
+    isAdminMessage: isAdminMessage(event),
   });
+
+  if (result.handoffRequested) {
+    try {
+      await notifyAdmin(client, userId, messageText);
+    } catch (error) {
+      log.error("handoff.notify_failed", {
+        err: error instanceof Error ? error.message : "unknown",
+        userHash: maskLineUserId(userId),
+      });
+    }
+  }
 
   if (result.shouldReply && result.replyText) {
     await safeReplyText(client, event.replyToken, result.replyText);
@@ -152,6 +174,7 @@ export async function POST(request: Request) {
   try {
     const parsedBody = JSON.parse(body) as { events?: WebhookEvent[] };
     events = Array.isArray(parsedBody.events) ? parsedBody.events : [];
+    log.info("webhook.received", { eventCount: events.length });
   } catch (error) {
     log.error("webhook.json_parse_failed", {
       err: error instanceof Error ? error.message : "unknown",

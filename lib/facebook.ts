@@ -2,6 +2,9 @@ import { HUMAN_REPLY_SYNC_LIMIT } from "./constants";
 import { log } from "./log";
 import { type FacebookInboxMessage } from "@/types/faq";
 
+const recentBotSends = new Map<string, { text: string; at: number }>();
+const RECENT_BOT_SEND_TTL_MS = 2 * 60 * 1000;
+
 export interface HumanReplyPair {
   conversationId: string;
   memoryUserId: string;
@@ -38,6 +41,69 @@ function getFacebookConfig() {
   }
 
   return { pageAccessToken, pageId };
+}
+
+function pruneRecentBotSends(now = Date.now()): void {
+  Array.from(recentBotSends.entries()).forEach(([userId, record]) => {
+    if (now - record.at > RECENT_BOT_SEND_TTL_MS) {
+      recentBotSends.delete(userId);
+    }
+  });
+}
+
+export function rememberFacebookBotSend(userId: string, text: string): void {
+  pruneRecentBotSends();
+  recentBotSends.set(userId, { text, at: Date.now() });
+}
+
+export function isRecentFacebookBotEcho(userId: string, text = ""): boolean {
+  pruneRecentBotSends();
+  const record = recentBotSends.get(userId);
+  if (!record) {
+    return false;
+  }
+
+  const matched = !text || record.text.trim() === text.trim();
+  if (matched) {
+    recentBotSends.delete(userId);
+  }
+
+  return matched;
+}
+
+export async function sendFacebookMessage(
+  userId: string,
+  text: string,
+): Promise<void> {
+  const pageAccessToken =
+    process.env.FB_PAGE_ACCESS_TOKEN || process.env.FACEBOOK_PAGE_ACCESS_TOKEN;
+  if (!pageAccessToken) {
+    throw new Error("Missing FB_PAGE_ACCESS_TOKEN");
+  }
+
+  const res = await fetch(
+    `https://graph.facebook.com/v19.0/me/messages?access_token=${pageAccessToken}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        messaging_type: "RESPONSE",
+        recipient: { id: userId },
+        message: { text },
+      }),
+    },
+  );
+
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`Facebook send failed: ${res.status} ${body.slice(0, 200)}`);
+  }
+
+  rememberFacebookBotSend(userId, text);
+  log.info("facebook.message_sent", {
+    userId,
+    textLength: text.length,
+  });
 }
 
 function isPageMessage(message: FacebookMessage, pageId: string): boolean {
@@ -194,28 +260,4 @@ export async function fetchFacebookCustomerMessages(options?: {
   }
 
   return { messages, conversationsProcessed };
-}
-
-export async function sendFacebookMessage(userId: string, text: string): Promise<void> {
-  const pageAccessToken = process.env.FB_PAGE_ACCESS_TOKEN || process.env.FACEBOOK_PAGE_ACCESS_TOKEN;
-  if (!pageAccessToken) {
-    throw new Error("Missing FB_PAGE_ACCESS_TOKEN");
-  }
-
-  const url = `https://graph.facebook.com/v19.0/me/messages?access_token=${pageAccessToken}`;
-  const response = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      recipient: { id: userId },
-      message: { text },
-    }),
-  });
-
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`Failed to send Facebook message: ${response.status} - ${errText}`);
-  }
 }

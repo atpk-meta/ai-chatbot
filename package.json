@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint app lib types --ext .ts,.tsx --ignore-pattern line-bot-ai --ignore-pattern .next"
+    "lint": "eslint app lib types --ext .ts,.tsx --ignore-pattern .next",
+    "rich-menu:install": "powershell -ExecutionPolicy Bypass -File scripts/install-rich-menu.ps1"
   },
   "dependencies": {
     "@google/genai": "^1.0.0",
